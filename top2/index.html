@@ -50,7 +50,7 @@ function replay(d){
  while(i+k<d.length){const p=pick(d,i);if(!p.ok){i++;continue}
   const x=cfg.second&&turn?p.b:p.a,ok=d[i+k]!==x,pnl=ok?Math.round(st*cfg.payout)/100:-st;trades++;s+=pnl;net+=pnl;turn^=1;
   if(ok){wins++;prevLoss=false;if(left>0&&--left===0)st=cfg.base}
-  else{if(prevLoss)dbl++;prevLoss=true;st*=cfg.mg;left=Math.round(cfg.runs)}
+  else{if(prevLoss)dbl++;prevLoss=true;st*=cfg.mg;left=Math.round(cfg.runs)+1}
   if(s>=cfg.tp){hit++;reset()}else if(s<=-cfg.sl){stopped++;reset()}
   i+=k+1}
  const rate=trades?wins*100/trades:0;
