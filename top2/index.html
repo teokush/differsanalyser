@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Top 2 Differs Picker</title>
+<style>
+:root{--bg:#0e1420;--card:#171f2f;--line:#2a354b;--ink:#e8edf6;--dim:#93a1ba;--ok:#35c98b;--bad:#ef6b73;--warn:#e8b84a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:20px 16px 48px}h1{margin:0;font-size:24px}h2{font-size:17px;margin:28px 0 10px}
+p{color:var(--dim);margin:6px 0}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}.name{font-weight:700;font-size:17px}
+.tag{border-radius:99px;padding:2px 10px;font-size:12px;font-weight:700;border:1px solid currentColor}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.grid div{font-size:12px;color:var(--dim)}.grid b{display:block;font-size:17px;color:var(--ink)}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:7px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+details{margin-top:12px}summary{cursor:pointer}label{font-size:12px;color:var(--dim);display:block}
+input,select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+</style></head><body><main>
+<h1>Top 2 Differs Picker</h1>
+<p>Ranks Deriv volatility markets by replaying the Differs Top 2 bot (highest digit, with the second highest optional) on recent live ticks.</p>
+<p id="status">Connecting to Deriv…</p>
+<details><summary>Strategy settings (match your bot)</summary><div class="grid" id="settings"></div></details>
+<h2>Top 5 markets</h2><div id="top"><p>Waiting for tick history…</p></div>
+<h2>Does the ranking hold up?</h2><div class="card" id="check">Waiting…</div>
+<h2>All markets</h2><div class="wrap"><table><thead><tr><th>Market</th><th>Win %</th><th>Trades</th><th>Double losses</th><th>Net $</th><th>Now</th></tr></thead><tbody id="all"></tbody></table></div>
+<p>Past ticks don't predict the next digit on these random indices. A high rank means the rules did well recently, not that they will next. Test on demo.</p>
+</main>
+<script>
+const URL_="wss://api.derivws.com/trading/v1/options/ws/public";
+const MARKETS={R_10:"Volatility 10",R_25:"Volatility 25",R_50:"Volatility 50",R_75:"Volatility 75",R_100:"Volatility 100","1HZ10V":"Volatility 10 (1s)","1HZ25V":"Volatility 25 (1s)","1HZ50V":"Volatility 50 (1s)","1HZ75V":"Volatility 75 (1s)","1HZ100V":"Volatility 100 (1s)"};
+const FIELDS=[["win","Analysis window",100],["min","Both digits over %",11],["payout","Payout %",9],["base","Base stake $",1],["mg","Martingale factor",2],["runs","Recovery runs",2],["tp","Target profit $",10],["sl","Stop loss $",100]];
+let cfg={};try{cfg=JSON.parse(localStorage.getItem("dmp2")||"{}")}catch(e){}
+for(const[k,l,d]of FIELDS){if(!(cfg[k]>0))cfg[k]=d;const e=document.createElement("label");e.innerHTML=l+`<input type="number" step="any" value="${cfg[k]}">`;
+ e.querySelector("input").onchange=ev=>{const v=+ev.target.value;cfg[k]=v>0?v:d;if(k==="win")cfg[k]=Math.min(1000,Math.max(20,Math.round(cfg[k])));ev.target.value=cfg[k];try{localStorage.setItem("dmp2",JSON.stringify(cfg))}catch(x){}render()};settings.appendChild(e)}
+{if(!(cfg.ticks>=1))cfg.ticks=3;if(cfg.second===undefined)cfg.second=true;
+ const save=()=>{try{localStorage.setItem("dmp2",JSON.stringify(cfg))}catch(x){}render()};
+ const t=document.createElement("label");t.innerHTML='Contract ticks<select>'+[1,2,3,4,5,6,7,8,9,10].map(n=>`<option${n===cfg.ticks?" selected":""}>${n}</option>`).join("")+'</select>';
+ t.querySelector("select").onchange=ev=>{cfg.ticks=+ev.target.value;save()};
+ const u=document.createElement("label");u.innerHTML='Second highest digit<select><option value="1">On</option><option value="0">Off (highest only)</option></select>';
+ const us=u.querySelector("select");us.value=cfg.second?"1":"0";us.onchange=ev=>{cfg.second=ev.target.value==="1";save()};
+ settings.prepend(u,t)}
+const data={};
+function pick(d,end){ // highest and second highest digit in the window before index `end`
+ const n=Math.round(cfg.win),c=Array(10).fill(0);for(let i=end-n;i<end;i++)c[d[i]]++;
+ const r=[0,1,2,3,4,5,6,7,8,9].sort((x,y)=>c[y]-c[x]||x-y),pct=r.map(x=>c[x]*100/n);
+ return{ok:pct[cfg.second?1:0]>cfg.min,a:r[0],b:r[1],pa:pct[0],pb:pct[1]}}
+function replay(d){
+ let i=Math.round(cfg.win),turn=0,trades=0,wins=0,dbl=0,prevLoss=false,net=0,s=0,st=cfg.base,left=0,hit=0,stopped=0;
+ const reset=()=>{s=0;st=cfg.base;left=0;turn=0;prevLoss=false};
+ const k=cfg.ticks;
+ while(i+k<d.length){const p=pick(d,i);if(!p.ok){i++;continue}
+  const x=cfg.second&&turn?p.b:p.a,ok=d[i+k]!==x,pnl=ok?Math.round(st*cfg.payout)/100:-st;trades++;s+=pnl;net+=pnl;turn^=1;
+  if(ok){wins++;prevLoss=false;if(left>0&&--left===0)st=cfg.base}
+  else{if(prevLoss)dbl++;prevLoss=true;st*=cfg.mg;left=Math.round(cfg.runs)}
+  if(s>=cfg.tp){hit++;reset()}else if(s<=-cfg.sl){stopped++;reset()}
+  i+=k+1}
+ const rate=trades?wins*100/trades:0;
+ return{trades,wins,rate,dbl,net,hit,stopped,score:trades>=30?rate-(dbl*100/trades)*2:-999}}
+const need=()=>100/(1+cfg.payout/100);
+function render(){
+ const rows=Object.keys(MARKETS).filter(s=>data[s]&&data[s].d.length>cfg.win+50).map(s=>{const d=data[s].d;return{s,...replay(d),now:pick(d,d.length),cursor:d[d.length-1],age:Date.now()-data[s].at}});
+ if(!rows.length)return;rows.sort((a,b)=>b.score-a.score);
+ const fresh=r=>r.age<15000;
+ const now=r=>!fresh(r)?'<span class="warn">Stale</span>':!r.now.ok?'<span class="bad">Wait</span>':`<span class="ok">Differs ${r.now.a}${cfg.second?" then "+r.now.b:""}</span>`;
+ top5(rows.filter(r=>r.score>-999).slice(0,5),fresh);
+ all.innerHTML=rows.map(r=>`<tr><td>${MARKETS[r.s]}</td><td class="${r.rate>need()?'ok':'bad'}">${r.rate.toFixed(1)}</td><td>${r.trades}</td><td>${r.dbl}</td><td>${r.net.toFixed(2)}</td><td>${now(r)}</td></tr>`).join("");
+ // rank on the older half, then measure on the newer half
+ const h=Object.keys(MARKETS).filter(s=>data[s]&&data[s].d.length>=2000).map(s=>{const d=data[s].d,m=d.length>>1;return{a:replay(d.slice(0,m)),b:replay(d.slice(m))}}).sort((x,y)=>y.a.score-x.a.score);
+ if(h.length>5){const avg=l=>l.reduce((t,r)=>t+r.b.wins,0)*100/Math.max(1,l.reduce((t,r)=>t+r.b.trades,0));
+  check.innerHTML=`Markets ranked on older ticks, then tested on newer ones:<div class="grid"><div>Top 5 later win %<b>${avg(h.slice(0,5)).toFixed(2)}</b></div><div>The rest later win %<b>${avg(h.slice(5)).toFixed(2)}</b></div><div>Needed to break even (flat stake)<b>${need().toFixed(2)}</b></div></div>`}}
+function top5(list,fresh){
+ document.getElementById("top").innerHTML=list.length?list.map((r,i)=>{const good=r.rate>need(),ready=fresh(r)&&r.now.ok;
+  const[t,c]=!good?["NOT SAFE: below break-even","bad"]:ready?["PASSES NOW","ok"]:["WAIT: digit % too low","warn"];
+  return`<div class="card"><div class="top"><span class="name">${i+1}. ${MARKETS[r.s]}</span><span class="tag ${c}">${t}</span></div><div class="grid">
+  <div>Highest<b>${r.now.a} (${r.now.pa.toFixed(1)}%)</b></div><div>Second highest<b>${cfg.second?r.now.b+" ("+r.now.pb.toFixed(1)+"%)":"Off"}</b></div><div>Cursor<b>${r.cursor}</b></div>
+  <div>Recent win %<b>${r.rate.toFixed(1)} of ${r.trades}</b></div><div>Double losses<b>${r.dbl}</b></div>
+  <div>Sessions: target / stop<b>${r.hit} / ${r.stopped}</b></div><div>Replay net<b>$${r.net.toFixed(2)}</b></div></div></div>`}).join(""):"<p>Not enough trades to rank. Loosen the settings.</p>"}
+const digit=(q,p)=>+Number(q).toFixed(p).slice(-1);
+let ws,ping,got=0;
+function connect(){
+ for(const k in data)delete data[k];got=0;ws=new WebSocket(URL_);
+ ws.onopen=()=>{status_("Connected. Loading tick history…");Object.keys(MARKETS).forEach((s,i)=>setTimeout(()=>ws.readyState===1&&ws.send(JSON.stringify({ticks_history:s,end:"latest",count:5000,style:"ticks",subscribe:1,req_id:i+1})),i*300));ping=setInterval(()=>ws.readyState===1&&ws.send('{"ping":1}'),30000)};
+ ws.onmessage=e=>{const m=JSON.parse(e.data),s=m.echo_req&&m.echo_req.ticks_history;
+  if(m.error){status_(`${MARKETS[s]||"Deriv"}: ${m.error.message}`);return}
+  if(m.msg_type==="history"){const p=m.pip_size;data[s]={p,d:m.history.prices.map(q=>digit(q,p)),t:m.history.times[m.history.times.length-1],at:Date.now()};got++;status_(`Live: ${got} markets loaded.`);render()}
+  else if(m.msg_type==="tick"&&data[s]&&m.tick.epoch>data[s].t){const x=data[s];x.t=m.tick.epoch;x.at=Date.now();x.d.push(digit(m.tick.quote,m.tick.pip_size??x.p));if(x.d.length>5000)x.d.shift()}};
+ ws.onclose=()=>{clearInterval(ping);status_("Connection lost. Retrying in 5 seconds…");for(const k in data)data[k].at=0;render();setTimeout(connect,5000)}}
+function status_(t){document.getElementById("status").textContent=t}
+setInterval(()=>{if(ws&&ws.readyState===1)render()},3000);connect();
+</script></body></html>
